@@ -13,7 +13,10 @@ import 'package:async/async.dart';
 /// module in the EVerest config.
 const String errorApiBase =
     "everest_api/1/error_history_consumer/error_history_api";
-const String receiveErrorsTopic = "$errorApiBase/e2m/customReceiveErrorTopic";
+/// The reply topic needs a level of its own below `e2m/<name>`: since EVerest
+/// 2026.10 a request whose replyTo is in `everest_api` and less than two levels
+/// below `e2m` is dropped without a reply.
+const String receiveErrorsTopic = "$errorApiBase/e2m/active_errors/display_app";
 const String pollErrorsTopic = "$errorApiBase/m2e/active_errors";
 
 /// a list of all reported errors
