@@ -23,6 +23,7 @@ import 'package:display_app/data/providers/selected_protocol_provider.dart';
 import 'package:display_app/data/providers/session_info_provider.dart';
 import 'package:display_app/data/providers/telemetry_provider.dart';
 import 'package:display_app/utils/circular_queue.dart';
+import 'package:display_app/utils/cloud_connector.dart';
 import 'package:display_app/utils/constants/helper.dart';
 import 'package:display_app/utils/enums.dart';
 import 'package:display_app/utils/globals.dart';
@@ -37,6 +38,7 @@ import '../widgets/hlc_log_widget.dart';
 import '../widgets/restart_widget.dart';
 import '../widgets/session_info_body.dart';
 import 'cloud_config_provider.dart';
+import 'cloud_info_screen.dart';
 
 class ChargingDashboardScreen extends ConsumerStatefulWidget {
   const ChargingDashboardScreen({super.key});
@@ -61,6 +63,11 @@ class _ChargingDashboardScreenState
   double _minCurrentA = 6.0;
   double _maxCurrentA = 32.0;
   bool _online = false;
+  // Setup checks connectivity only when asked. At boot that can happen before
+  // the network is up, so ask again periodically instead of keeping a stale
+  // "offline" (also follows Wi-Fi going away and coming back later).
+  static const _onlineCheckInterval = Duration(seconds: 30);
+  Timer? _onlineCheckTimer;
   String connector = connectorDefault;
 
   bool _showProgressBar = false;
@@ -86,6 +93,12 @@ class _ChargingDashboardScreenState
 
     _connectMqtt();
     super.initState();
+  }
+
+  @override
+  void dispose() {
+    _onlineCheckTimer?.cancel();
+    super.dispose();
   }
 
   @override
@@ -377,7 +390,8 @@ class _ChargingDashboardScreenState
             ),
           ),
           Visibility(
-            visible: checkFileExists(scriptPath),
+            visible: CloudConnector.available ||
+                (rfc7030Enabled && checkFileExists(scriptPath)),
             child: Padding(
               padding: const EdgeInsets.only(
                 left: 10,
@@ -385,10 +399,7 @@ class _ChargingDashboardScreenState
                 right: 10,
               ),
               child: FilledButton.icon(
-                onPressed: () {
-                  Navigator.pushNamed(
-                      context, AppRoutes.configureCloudConnectionScreen);
-                },
+                onPressed: () => goToCloud(context),
                 icon: Icon(Icons.cloud),
                 label: Text(
                   "Cloud", //TODO Localisation
@@ -598,6 +609,7 @@ class _ChargingDashboardScreenState
               BorderLayoutSlot.center: makeSessionInfoBody(context),
               BorderLayoutSlot.south: Footer(
                 isOnline: _online,
+                onCloudTap: () => goToCloud(context),
                 selectedProtocolString: selectedProtocolString,
               ),
             },
@@ -709,8 +721,12 @@ class _ChargingDashboardScreenState
       await mqtt.connect();
       mqtt.subscribe(
           "everest_api/setup/var/supported_setup_features", parseConfigInfo);
-      checkOnlineStatus();
+      // subscribe first so the answer to the first check is not missed
       mqtt.subscribe("everest_api/setup/var/online_status", parseOnlineStatus);
+      checkOnlineStatus();
+      _onlineCheckTimer?.cancel();
+      _onlineCheckTimer =
+          Timer.periodic(_onlineCheckInterval, (_) => checkOnlineStatus());
       mqtt.subscribe(
           "everest_api/ev_manager/var/session_info", parseEvManagerSessionInfo);
     } catch (e) {
